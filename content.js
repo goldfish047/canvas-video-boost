@@ -9,7 +9,7 @@ function applySpeedControls() {
     let mouseDown = false;
     let speedTimeout = null;
     let wasPausedBeforeSpeedup = false;
-    let currentSpeed = 2.0;
+    let currentSpeed = 2.0; // Default for left-click
     let originalSpeed = 1.0;
 
     // Create popup and its elements
@@ -107,11 +107,15 @@ function applySpeedControls() {
     };
 
     // Speed control logic
-    const speedUp = () => {
+    const speedUp = (appliedSpeed) => {
       wasPausedBeforeSpeedup = video.paused;
       originalSpeed = video.playbackRate;
       if (wasPausedBeforeSpeedup) video.play();
-      video.playbackRate = currentSpeed;
+      
+      video.playbackRate = appliedSpeed;
+      
+      // Temporarily update the popup to show the active speed
+      popupLabel.textContent = `Speed: ${appliedSpeed}x`; 
       highlightPopup();
     };
 
@@ -121,6 +125,9 @@ function applySpeedControls() {
       video.playbackRate = originalSpeed;
       if (wasPausedBeforeSpeedup) video.pause();
       mouseDown = false;
+      
+      // Revert the popup text back to whatever the UI buttons are set to
+      updatePopupText(); 
       unhighlightPopup();
     };
 
@@ -138,7 +145,6 @@ function applySpeedControls() {
       }
     };
 
-
     // Build the popup
     popup.appendChild(popupLabel);
     popup.appendChild(btnDecrease);
@@ -148,16 +154,37 @@ function applySpeedControls() {
 
     // Event listeners
     window.addEventListener('mousedown', (e) => {
+      let targetSpeed = null;
+
       if (e.button === 0) {
+        // Left click: Uses the adjustable currentSpeed
+        targetSpeed = currentSpeed;
+      } else if (e.button === 2) {
+        // Right click: Fixed at 2.5x
+        targetSpeed = 2.5;
+      } else if (e.button === 1) {
+        // Middle click (scroll wheel): Fixed at 3.0x
+        targetSpeed = 3.0;
+      }
+
+      if (targetSpeed !== null) {
         mouseDown = true;
         speedTimeout = setTimeout(() => {
-          if (mouseDown) speedUp();
+          if (mouseDown) speedUp(targetSpeed);
         }, 750);
       }
     });
 
     window.addEventListener('mouseup', resetSpeed);
     window.addEventListener('blur', resetSpeed);
+
+    // Prevent the right-click menu from appearing and ruining the hold
+    window.addEventListener('contextmenu', (e) => {
+      if (mouseDown) {
+        e.preventDefault();
+      }
+    });
+
     document.addEventListener('fullscreenchange', movePopupToFullscreen);
   });
 }
