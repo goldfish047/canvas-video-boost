@@ -11,6 +11,7 @@ function applySpeedControls() {
     let wasPausedBeforeSpeedup = false;
     let currentSpeed = 2.0; // Default for left-click
     let originalSpeed = 1.0;
+    let speedActivated = false;
 
     // Create popup and its elements
     const popup = document.createElement('div');
@@ -108,28 +109,30 @@ function applySpeedControls() {
 
     // Speed control logic
     const speedUp = (appliedSpeed) => {
+      speedActivated = true; // Mark that speed-up actually triggered
       wasPausedBeforeSpeedup = video.paused;
       originalSpeed = video.playbackRate;
       if (wasPausedBeforeSpeedup) video.play();
-      
       video.playbackRate = appliedSpeed;
-      
-      // Temporarily update the popup to show the active speed
-      popupLabel.textContent = `Speed: ${appliedSpeed}x`; 
+      popupLabel.textContent = `Speed: ${video.playbackRate}x`;
+
       highlightPopup();
     };
 
-    const resetSpeed = () => {
-      clearTimeout(speedTimeout);
-      speedTimeout = null;
-      video.playbackRate = originalSpeed;
-      if (wasPausedBeforeSpeedup) video.pause();
-      mouseDown = false;
-      
-      // Revert the popup text back to whatever the UI buttons are set to
-      updatePopupText(); 
-      unhighlightPopup();
-    };
+  const resetSpeed = () => {
+    clearTimeout(speedTimeout);
+    speedTimeout = null;
+    mouseDown = false;
+
+    if (!speedActivated) return; // Short-click: do nothing, let browser handle it
+    speedActivated = false;
+
+    video.playbackRate = originalSpeed;
+    if (wasPausedBeforeSpeedup) video.pause();
+    updatePopupText();
+    unhighlightPopup();
+  };
+
 
     // Handle fullscreen placement
     const movePopupToFullscreen = () => {
@@ -174,6 +177,22 @@ function applySpeedControls() {
         }, 750);
       }
     });
+
+    window.addEventListener('mouseup', (e) => {
+      if (speedActivated) {
+        clickSuppressed = true; // suppress the upcoming click event
+      }
+      resetSpeed();
+    });
+
+    window.addEventListener('click', (e) => {
+      if (clickSuppressed) {
+        e.stopPropagation();
+        clickSuppressed = false;
+      }
+    }, true); // `true` = capture phase, fires before the video gets it
+
+
 
     window.addEventListener('mouseup', resetSpeed);
     window.addEventListener('blur', resetSpeed);
