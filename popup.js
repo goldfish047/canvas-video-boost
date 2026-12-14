@@ -30,8 +30,7 @@ toggleBtn.addEventListener('click', () => {
   chrome.storage.sync.get(['extensionEnabled'], (result) => {
     const newState = !(result.extensionEnabled !== false);
     chrome.storage.sync.set({ extensionEnabled: newState }, () => {
-      toggleBtn.textContent = 'Please reload the page';
-      toggleBtn.disabled = true;
+      toggleBtn.textContent = newState ? 'Disable' : 'Enable';
       updateIcon(newState);
     });
   });

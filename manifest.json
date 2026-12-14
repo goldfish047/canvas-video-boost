@@ -1,10 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Hold to Speed Up Video",
+  "name": "(twitch)Hold to Speed Up Video",
   "version": "1.0",
-  "description": "Speeds up Canvas video playback when holding left-click.",
-  "permissions": ["scripting", "storage"],
-  "host_permissions": ["<all_urls>"],
+  "description": "Temporarily speeds up videos while holding a mouse button.",
+  "permissions": ["storage"],
   
   "action": {
     "default_icon": {
@@ -12,7 +11,7 @@
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     },
-    "default_title": "Hold to Speed Up Video",
+    "default_title": "(twitch)Hold to Speed Up Video",
           "default_popup": "popup.html"
 
   },
@@ -27,8 +26,7 @@
     {
       "matches": ["<all_urls>"],
       "exclude_matches": [
-        "*://x.com/*",
-        "*://www.youtube.com/*"
+
       ],
       "js": ["content.js"],
       "all_frames": true,
