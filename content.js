@@ -4,26 +4,63 @@
   const MIN_SPEED = 0.1;
   const MAX_SPEED = 16;
   const RATE_REAPPLY_INTERVAL_MS = /(^|\.)twitch\.tv$/i.test(location.hostname) ? 10 : 50;
-  const POPUP_IDLE_OPACITY = 0.4;
-  const POPUP_ACTIVE_OPACITY = 0.7;
   const SPEED_BY_MOUSE_BUTTON = {
     0: null, // Left button uses the adjustable speed shown in the popup.
-    1: 3.0,  // Middle button.
-    2: 2.5   // Right button.
+    1: 3.0   // Middle button.
+    // Right button is a seek modifier and does not start a speed hold.
   };
+  const DEFAULT_FORWARD_SEEK_SECONDS = 3;
+  const DEFAULT_BACKWARD_SEEK_SECONDS = 5;
+  const MIN_SEEK_SECONDS = 1;
+  const MAX_SEEK_SECONDS = 60;
+  const WHEEL_STROKE_GAP_MS = 250;
   const controls = new Map();
   const leftClickSpeeds = new WeakMap();
+  let forwardSeekSeconds = DEFAULT_FORWARD_SEEK_SECONDS;
+  let backwardSeekSeconds = DEFAULT_BACKWARD_SEEK_SECONDS;
+  let seekEnabled = true;
+  let selectedSeekDirection = 'forward';
 
   let enabled = true;
   let observer;
   let pendingPress = null;
+  let rightSeekPress = null;
   let clickSuppression = null;
   let suppressAuxClickUntil = 0;
   let suppressXMouseupUntil = 0;
   let suppressContextMenu = false;
+  let suppressContextMenuTimer = null;
+  let wheelStrokeTimer = null;
+  let wheelStrokeDirection = 0;
+  let wheelStrokeVideo = null;
 
   function labelText(video) {
     return `Speed: ${video.playbackRate.toFixed(1)}x`;
+  }
+
+  function normalizeSeekSeconds(value, fallback) {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds)) return fallback;
+    return Math.min(MAX_SEEK_SECONDS, Math.max(MIN_SEEK_SECONDS, Math.round(seconds)));
+  }
+
+  function persistSeekSettings() {
+    chrome.storage.sync.set({
+      forwardSeekSeconds,
+      backwardSeekSeconds,
+      seekEnabled
+    });
+  }
+
+  function updateSeekControls(control) {
+    control.backward.textContent = `${backwardSeekSeconds}s`;
+    control.forward.textContent = `${forwardSeekSeconds}s`;
+    control.toggle.textContent = seekEnabled ? 'Seek' : 'Seek';
+    control.toggle.setAttribute('aria-pressed', String(seekEnabled));
+    control.toggle.style.opacity = seekEnabled ? '1' : '.5';
+    control.toggle.style.background = seekEnabled ? '#555' : '#222';
+    control.backward.style.borderColor = selectedSeekDirection === 'backward' ? '#ddd' : 'transparent';
+    control.forward.style.borderColor = selectedSeekDirection === 'forward' ? '#ddd' : 'transparent';
   }
 
   function attachVideo(video) {
@@ -37,35 +74,92 @@
     const label = document.createElement('div');
     const decrease = document.createElement('button');
     const increase = document.createElement('button');
+    const seekSection = document.createElement('div');
+    const seekDirectionRow = document.createElement('div');
+    const backward = document.createElement('button');
+    const seekToggle = document.createElement('button');
+    const forward = document.createElement('button');
+    const seekDecrease = document.createElement('button');
+    const seekIncrease = document.createElement('button');
+    const seekAdjustRow = document.createElement('div');
     popup.dataset.videoSpeedControl = 'true';
     popup.setAttribute('aria-label', 'Video speed controls');
     decrease.type = increase.type = 'button';
     increase.textContent = '+';
     decrease.textContent = '-';
+    [backward, seekToggle, forward, seekDecrease, seekIncrease].forEach((button) => {
+      button.type = 'button';
+      Object.assign(button.style, {
+        margin: '2px', padding: '2px 6px', color: 'white', background: '#333',
+        border: '1px solid transparent', borderRadius: '4px', fontSize: '12px', cursor: 'pointer'
+      });
+    });
+    backward.setAttribute('aria-label', 'Select backward seek amount');
+    forward.setAttribute('aria-label', 'Select forward seek amount');
+    seekToggle.setAttribute('aria-label', 'Toggle seek controls');
+    seekDecrease.textContent = '-';
+    seekIncrease.textContent = '+';
+    seekSection.style.display = 'none';
+    seekDirectionRow.style.display = 'flex';
+    seekDirectionRow.style.justifyContent = 'space-between';
+    seekSection.append(seekDirectionRow);
+    seekDirectionRow.append(backward, seekToggle, forward);
+    seekAdjustRow.append(seekDecrease, seekIncrease);
+    seekSection.append(seekAdjustRow);
     label.textContent = `Speed: ${leftClickSpeeds.get(video).toFixed(1)}x`;
-
     Object.assign(popup.style, {
       position: 'absolute', top: '5px', right: '5px', padding: '5px 7px',
       background: 'rgba(0,0,0,.75)', color: 'white', borderRadius: '6px',
       font: '12px Arial,sans-serif', zIndex: '2147483647', textAlign: 'center',
-      opacity: String(POPUP_IDLE_OPACITY), pointerEvents: 'auto'
+      opacity: '0.4', pointerEvents: 'auto'
     });
     Object.assign(label.style, { whiteSpace: 'nowrap' });
     [decrease, increase].forEach((button) => Object.assign(button.style, {
       display: 'none', margin: '4px', padding: '2px 8px', fontSize: '14px',
       cursor: 'pointer', background: '#444', color: 'white', border: '0', borderRadius: '4px'
     }));
-    const controlState = { popup, label, host, hovered: false };
+    const controlState = {
+      popup, label, host, backward, forward, toggle: seekToggle, seekSection, hovered: false
+    };
+    updateSeekControls(controlState);
     popup.addEventListener('mouseenter', () => {
       controlState.hovered = true;
       decrease.style.display = increase.style.display = 'inline-block';
-      popup.style.opacity = String(POPUP_ACTIVE_OPACITY);
+      seekSection.style.display = 'block';
+      popup.style.opacity = '0.7';
     });
     popup.addEventListener('mouseleave', () => {
       controlState.hovered = false;
       decrease.style.display = increase.style.display = 'none';
-      popup.style.opacity = String(POPUP_IDLE_OPACITY);
+      seekSection.style.display = 'none';
+      popup.style.opacity = '0.4';
     });
+    backward.addEventListener('click', () => {
+      selectedSeekDirection = 'backward';
+      controls.forEach(updateSeekControls);
+      updateSeekControls(controlState);
+    });
+    forward.addEventListener('click', () => {
+      selectedSeekDirection = 'forward';
+      controls.forEach(updateSeekControls);
+      updateSeekControls(controlState);
+    });
+    seekToggle.addEventListener('click', () => {
+      seekEnabled = !seekEnabled;
+      persistSeekSettings();
+      controls.forEach(updateSeekControls);
+    });
+    const adjustSeek = (delta) => {
+      if (selectedSeekDirection === 'forward') {
+        forwardSeekSeconds = normalizeSeekSeconds(forwardSeekSeconds + delta, DEFAULT_FORWARD_SEEK_SECONDS);
+      } else {
+        backwardSeekSeconds = normalizeSeekSeconds(backwardSeekSeconds + delta, DEFAULT_BACKWARD_SEEK_SECONDS);
+      }
+      persistSeekSettings();
+      controls.forEach(updateSeekControls);
+    };
+    seekDecrease.addEventListener('click', () => adjustSeek(-1));
+    seekIncrease.addEventListener('click', () => adjustSeek(1));
     const adjust = (delta) => {
       const speed = Math.min(MAX_SPEED, Math.max(MIN_SPEED, leftClickSpeeds.get(video) + delta));
       leftClickSpeeds.set(video, speed);
@@ -73,7 +167,8 @@
     };
     decrease.addEventListener('click', (event) => { event.stopPropagation(); adjust(-0.1); });
     increase.addEventListener('click', (event) => { event.stopPropagation(); adjust(0.1); });
-    popup.append(label, decrease, increase);
+    popup.append(label, decrease, increase, seekSection);
+    popup.addEventListener('click', (event) => event.stopPropagation());
     ['mousedown', 'mouseup', 'dblclick', 'pointerdown', 'pointerup'].forEach((type) => {
       popup.addEventListener(type, (event) => event.stopPropagation());
     });
@@ -114,6 +209,13 @@
     return null;
   }
 
+  function pointIsOverVideo(video, event) {
+    if (event.composedPath?.().includes(video)) return true;
+    const rect = video.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && event.clientX >= rect.left &&
+      event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  }
+
   function restorePlayback(press) {
     if (!press || !press.activated) return;
     const { video, originalRate, wasPaused } = press;
@@ -125,7 +227,7 @@
       const control = controls.get(video);
       if (control) {
         control.label.textContent = `Speed: ${leftClickSpeeds.get(video).toFixed(1)}x`;
-        control.popup.style.opacity = String(control.hovered ? POPUP_ACTIVE_OPACITY : POPUP_IDLE_OPACITY);
+        control.popup.style.opacity = control.hovered ? '0.7' : '0.4';
       }
     };
     restore();
@@ -142,11 +244,40 @@
     clearInterval(press.rateInterval);
     pendingPress = null;
     restorePlayback(press);
+    resetWheelStroke();
+  }
+
+  function resetWheelStroke() {
+    clearTimeout(wheelStrokeTimer);
+    wheelStrokeTimer = null;
+    wheelStrokeDirection = 0;
+    wheelStrokeVideo = null;
+  }
+
+  function seekByStroke(video, direction) {
+    const offset = direction > 0 ? forwardSeekSeconds : backwardSeekSeconds;
+    const nextTime = Math.max(0, video.currentTime + direction * offset);
+    video.currentTime = Number.isFinite(video.duration)
+      ? Math.min(video.duration, nextTime)
+      : nextTime;
+  }
+
+  function suppressRightContextMenuBriefly() {
+    suppressContextMenu = true;
+    clearTimeout(suppressContextMenuTimer);
+    suppressContextMenuTimer = setTimeout(() => {
+      suppressContextMenu = false;
+    }, 700);
   }
 
   window.addEventListener('mousedown', (event) => {
     if (!enabled || event.button < 0 || event.button > 2) return;
     if (event.target.closest?.('[data-video-speed-control="true"]')) return;
+    if (event.button === 2) {
+      const video = videoAtPoint(event);
+      rightSeekPress = { video, wheelUsed: false };
+      return; // A right hold is now a seek modifier; a short right-click stays native.
+    }
     cancelPress();
     const video = videoAtPoint(event);
     if (!video) return;
@@ -164,24 +295,69 @@
     press.timer = setTimeout(() => {
       if (pendingPress !== press) return;
       press.activated = true;
-      if (press.button === 2) suppressContextMenu = true;
       if (video.paused) video.play().catch(() => {});
       video.playbackRate = press.rate;
       press.rateInterval = setInterval(() => {
         if (pendingPress === press && video.playbackRate !== press.rate) {
           video.playbackRate = press.rate;
         }
+        const control = controls.get(video);
+        if (pendingPress === press && control) {
+          const actualSpeed = labelText(video);
+          if (control.label.textContent !== actualSpeed) control.label.textContent = actualSpeed;
+        }
       }, RATE_REAPPLY_INTERVAL_MS);
       const control = controls.get(video);
       if (control) {
         control.label.textContent = labelText(video);
-        control.popup.style.opacity = String(POPUP_ACTIVE_OPACITY);
+        control.popup.style.opacity = '0.7';
       }
     }, HOLD_DELAY_MS);
   }, true);
 
+  window.addEventListener('wheel', (event) => {
+    if (event.target.closest?.('[data-video-speed-control="true"]')) return;
+    if (!seekEnabled) return;
+    if (event.deltaY === 0) return;
+    const pointerVideo = videoAtPoint(event);
+    const leftVideo = pendingPress?.button === 0 ? pendingPress.video : null;
+    const video = leftVideo || (rightSeekPress ? pointerVideo : null);
+    if (!video || !pointIsOverVideo(video, event)) return;
+    if (leftVideo && pointerVideo && pointerVideo !== leftVideo) return;
+    if (rightSeekPress) rightSeekPress.video = video;
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (rightSeekPress) {
+      rightSeekPress.wheelUsed = true;
+      suppressRightContextMenuBriefly();
+    }
+
+    // Down seeks forward; up seeks backward. Ignore extra wheel events in the
+    // same stroke until the wheel has been quiet for the configured gap.
+    const direction = Math.sign(event.deltaY);
+    const sameStroke = wheelStrokeTimer !== null &&
+      direction === wheelStrokeDirection && video === wheelStrokeVideo;
+    if (!sameStroke) seekByStroke(video, direction);
+    clearTimeout(wheelStrokeTimer);
+    wheelStrokeDirection = direction;
+    wheelStrokeVideo = video;
+    wheelStrokeTimer = setTimeout(resetWheelStroke, WHEEL_STROKE_GAP_MS);
+  }, { capture: true, passive: false });
+
+  document.addEventListener('selectstart', (event) => {
+    if (pendingPress?.button === 0) {
+      event.preventDefault();
+      window.getSelection()?.removeAllRanges();
+    }
+  }, true);
+
   window.addEventListener('pointerup', (event) => {
-    if (!pendingPress?.activated) return;
+    if (event.button === 2 && rightSeekPress) {
+      rightSeekPress = null;
+      resetWheelStroke();
+    }
+    if (!pendingPress?.activated || event.button !== pendingPress.button) return;
     const press = pendingPress;
     if (press.button === 1) suppressAuxClickUntil = Date.now() + 700;
     if (press.button === 0) clickSuppression = {
@@ -201,7 +377,11 @@
       suppressXMouseupUntil = 0;
       return;
     }
-    if (!pendingPress) return;
+    if (event.button === 2 && rightSeekPress) {
+      rightSeekPress = null;
+      resetWheelStroke();
+    }
+    if (!pendingPress || event.button !== pendingPress.button) return;
     const press = pendingPress;
     if (press.activated) {
       if (press.button === 1) suppressAuxClickUntil = Date.now() + 700;
@@ -252,6 +432,8 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       suppressContextMenu = false;
+      clearTimeout(suppressContextMenuTimer);
+      suppressContextMenuTimer = null;
     }
   }, true);
   document.addEventListener('fullscreenchange', () => {
@@ -263,8 +445,16 @@
     }
   });
 
-  chrome.storage.sync.get({ extensionEnabled: true }, (result) => {
+  chrome.storage.sync.get({
+    extensionEnabled: true,
+    forwardSeekSeconds: DEFAULT_FORWARD_SEEK_SECONDS,
+    backwardSeekSeconds: DEFAULT_BACKWARD_SEEK_SECONDS,
+    seekEnabled: true
+  }, (result) => {
     enabled = result.extensionEnabled !== false;
+    forwardSeekSeconds = normalizeSeekSeconds(result.forwardSeekSeconds, DEFAULT_FORWARD_SEEK_SECONDS);
+    backwardSeekSeconds = normalizeSeekSeconds(result.backwardSeekSeconds, DEFAULT_BACKWARD_SEEK_SECONDS);
+    seekEnabled = result.seekEnabled !== false;
     const handleMutations = (records) => {
       for (const record of records) {
         record.addedNodes.forEach(attachIn);
@@ -289,7 +479,18 @@
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== 'sync' || !changes.extensionEnabled) return;
+    if (area !== 'sync') return;
+    if (changes.forwardSeekSeconds) {
+      forwardSeekSeconds = normalizeSeekSeconds(changes.forwardSeekSeconds.newValue, DEFAULT_FORWARD_SEEK_SECONDS);
+    }
+    if (changes.backwardSeekSeconds) {
+      backwardSeekSeconds = normalizeSeekSeconds(changes.backwardSeekSeconds.newValue, DEFAULT_BACKWARD_SEEK_SECONDS);
+    }
+    if (changes.seekEnabled) seekEnabled = changes.seekEnabled.newValue !== false;
+    if (changes.forwardSeekSeconds || changes.backwardSeekSeconds || changes.seekEnabled) {
+      controls.forEach(updateSeekControls);
+    }
+    if (!changes.extensionEnabled) return;
     enabled = changes.extensionEnabled.newValue !== false;
     if (enabled) {
       document.querySelectorAll('video').forEach(attachVideo);
