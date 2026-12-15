@@ -19,7 +19,7 @@
   let forwardSeekSeconds = DEFAULT_FORWARD_SEEK_SECONDS;
   let backwardSeekSeconds = DEFAULT_BACKWARD_SEEK_SECONDS;
   let seekEnabled = true;
-  let selectedSeekDirection = 'forward';
+  let selectedSeekDirection = null;
 
   let enabled = true;
   let observer;
@@ -45,12 +45,23 @@
   }
 
   function persistSeekSettings() {
-    chrome.storage.sync.set({
-      forwardSeekSeconds,
-      backwardSeekSeconds,
-      seekEnabled
-    });
+    try {
+      sessionStorage.setItem('videoSpeedSeekSettings', JSON.stringify({
+        forwardSeekSeconds,
+        backwardSeekSeconds,
+        seekEnabled
+      }));
+    } catch (_) {}
   }
+
+  try {
+    const savedSeekSettings = JSON.parse(sessionStorage.getItem('videoSpeedSeekSettings') || 'null');
+    if (savedSeekSettings) {
+      forwardSeekSeconds = normalizeSeekSeconds(savedSeekSettings.forwardSeekSeconds, DEFAULT_FORWARD_SEEK_SECONDS);
+      backwardSeekSeconds = normalizeSeekSeconds(savedSeekSettings.backwardSeekSeconds, DEFAULT_BACKWARD_SEEK_SECONDS);
+      seekEnabled = savedSeekSettings.seekEnabled !== false;
+    }
+  } catch (_) {}
 
   function updateSeekControls(control) {
     control.backward.textContent = `${backwardSeekSeconds}s`;
@@ -87,18 +98,32 @@
     decrease.type = increase.type = 'button';
     increase.textContent = '+';
     decrease.textContent = '-';
-    [backward, seekToggle, forward, seekDecrease, seekIncrease].forEach((button) => {
+    [backward, seekToggle, forward].forEach((button) => {
       button.type = 'button';
       Object.assign(button.style, {
         margin: '2px', padding: '2px 6px', color: 'white', background: '#333',
-        border: '1px solid transparent', borderRadius: '4px', fontSize: '12px', cursor: 'pointer'
+        border: '1px solid transparent', borderRadius: '4px', fontSize: '12px', cursor: 'pointer',
+        outline: 'none', boxShadow: 'none'
       });
+    });
+    const adjustmentButtonStyle = {
+      margin: '4px', padding: '2px 8px',
+      fontSize: '14px', cursor: 'pointer', background: '#444', color: 'white',
+      border: 'none', borderRadius: '4px', outline: 'none', boxShadow: 'none'
+    };
+    [decrease, increase, seekDecrease, seekIncrease].forEach((button) => {
+      button.type = 'button';
+      Object.assign(button.style, adjustmentButtonStyle);
     });
     backward.setAttribute('aria-label', 'Select backward seek amount');
     forward.setAttribute('aria-label', 'Select forward seek amount');
+    backward.dataset.seekValue = 'backward';
+    forward.dataset.seekValue = 'forward';
     seekToggle.setAttribute('aria-label', 'Toggle seek controls');
     seekDecrease.textContent = '-';
     seekIncrease.textContent = '+';
+    seekDecrease.dataset.seekAdjust = 'true';
+    seekIncrease.dataset.seekAdjust = 'true';
     seekSection.style.display = 'none';
     seekDirectionRow.style.display = 'flex';
     seekDirectionRow.style.justifyContent = 'space-between';
@@ -111,13 +136,10 @@
       position: 'absolute', top: '5px', right: '5px', padding: '5px 7px',
       background: 'rgba(0,0,0,.75)', color: 'white', borderRadius: '6px',
       font: '12px Arial,sans-serif', zIndex: '2147483647', textAlign: 'center',
-      opacity: '0.4', pointerEvents: 'auto'
+      opacity: '0.4', pointerEvents: 'auto', userSelect: 'none'
     });
     Object.assign(label.style, { whiteSpace: 'nowrap' });
-    [decrease, increase].forEach((button) => Object.assign(button.style, {
-      display: 'none', margin: '4px', padding: '2px 8px', fontSize: '14px',
-      cursor: 'pointer', background: '#444', color: 'white', border: '0', borderRadius: '4px'
-    }));
+    decrease.style.display = increase.style.display = 'none';
     const controlState = {
       popup, label, host, backward, forward, toggle: seekToggle, seekSection, hovered: false
     };
@@ -137,12 +159,12 @@
     backward.addEventListener('click', () => {
       selectedSeekDirection = 'backward';
       controls.forEach(updateSeekControls);
-      updateSeekControls(controlState);
+      backward.blur();
     });
     forward.addEventListener('click', () => {
       selectedSeekDirection = 'forward';
       controls.forEach(updateSeekControls);
-      updateSeekControls(controlState);
+      forward.blur();
     });
     seekToggle.addEventListener('click', () => {
       seekEnabled = !seekEnabled;
@@ -150,6 +172,7 @@
       controls.forEach(updateSeekControls);
     });
     const adjustSeek = (delta) => {
+      if (!selectedSeekDirection) return;
       if (selectedSeekDirection === 'forward') {
         forwardSeekSeconds = normalizeSeekSeconds(forwardSeekSeconds + delta, DEFAULT_FORWARD_SEEK_SECONDS);
       } else {
@@ -165,10 +188,16 @@
       leftClickSpeeds.set(video, speed);
       label.textContent = `Speed: ${speed.toFixed(1)}x`;
     };
-    decrease.addEventListener('click', (event) => { event.stopPropagation(); adjust(-0.1); });
-    increase.addEventListener('click', (event) => { event.stopPropagation(); adjust(0.1); });
+    decrease.addEventListener('click', () => adjust(-0.1));
+    increase.addEventListener('click', () => adjust(0.1));
     popup.append(label, decrease, increase, seekSection);
-    popup.addEventListener('click', (event) => event.stopPropagation());
+    popup.addEventListener('click', (event) => {
+      if (!event.target.closest?.('[data-seek-value], [data-seek-adjust]')) {
+        selectedSeekDirection = null;
+        controls.forEach(updateSeekControls);
+      }
+      event.stopPropagation();
+    });
     ['mousedown', 'mouseup', 'dblclick', 'pointerdown', 'pointerup'].forEach((type) => {
       popup.addEventListener(type, (event) => event.stopPropagation());
     });
@@ -275,7 +304,11 @@
     if (event.target.closest?.('[data-video-speed-control="true"]')) return;
     if (event.button === 2) {
       const video = videoAtPoint(event);
-      rightSeekPress = { video, wheelUsed: false };
+      const press = { video, wheelUsed: false, longHeld: false, timer: null };
+      rightSeekPress = press;
+      press.timer = setTimeout(() => {
+        if (rightSeekPress === press) press.longHeld = true;
+      }, HOLD_DELAY_MS);
       return; // A right hold is now a seek modifier; a short right-click stays native.
     }
     cancelPress();
@@ -354,6 +387,9 @@
 
   window.addEventListener('pointerup', (event) => {
     if (event.button === 2 && rightSeekPress) {
+      const press = rightSeekPress;
+      clearTimeout(press.timer);
+      if (press.wheelUsed || press.longHeld) suppressRightContextMenuBriefly();
       rightSeekPress = null;
       resetWheelStroke();
     }
@@ -378,6 +414,9 @@
       return;
     }
     if (event.button === 2 && rightSeekPress) {
+      const press = rightSeekPress;
+      clearTimeout(press.timer);
+      if (press.wheelUsed || press.longHeld) suppressRightContextMenuBriefly();
       rightSeekPress = null;
       resetWheelStroke();
     }
@@ -428,7 +467,7 @@
     }
   }, true);
   window.addEventListener('contextmenu', (event) => {
-    if (suppressContextMenu) {
+    if (suppressContextMenu || rightSeekPress?.wheelUsed || rightSeekPress?.longHeld) {
       event.preventDefault();
       event.stopImmediatePropagation();
       suppressContextMenu = false;
@@ -445,16 +484,8 @@
     }
   });
 
-  chrome.storage.sync.get({
-    extensionEnabled: true,
-    forwardSeekSeconds: DEFAULT_FORWARD_SEEK_SECONDS,
-    backwardSeekSeconds: DEFAULT_BACKWARD_SEEK_SECONDS,
-    seekEnabled: true
-  }, (result) => {
+  chrome.storage.sync.get({ extensionEnabled: true }, (result) => {
     enabled = result.extensionEnabled !== false;
-    forwardSeekSeconds = normalizeSeekSeconds(result.forwardSeekSeconds, DEFAULT_FORWARD_SEEK_SECONDS);
-    backwardSeekSeconds = normalizeSeekSeconds(result.backwardSeekSeconds, DEFAULT_BACKWARD_SEEK_SECONDS);
-    seekEnabled = result.seekEnabled !== false;
     const handleMutations = (records) => {
       for (const record of records) {
         record.addedNodes.forEach(attachIn);
@@ -480,16 +511,6 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') return;
-    if (changes.forwardSeekSeconds) {
-      forwardSeekSeconds = normalizeSeekSeconds(changes.forwardSeekSeconds.newValue, DEFAULT_FORWARD_SEEK_SECONDS);
-    }
-    if (changes.backwardSeekSeconds) {
-      backwardSeekSeconds = normalizeSeekSeconds(changes.backwardSeekSeconds.newValue, DEFAULT_BACKWARD_SEEK_SECONDS);
-    }
-    if (changes.seekEnabled) seekEnabled = changes.seekEnabled.newValue !== false;
-    if (changes.forwardSeekSeconds || changes.backwardSeekSeconds || changes.seekEnabled) {
-      controls.forEach(updateSeekControls);
-    }
     if (!changes.extensionEnabled) return;
     enabled = changes.extensionEnabled.newValue !== false;
     if (enabled) {
