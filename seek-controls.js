@@ -2,12 +2,15 @@
   const modules = globalThis.__videoBoostModules || (globalThis.__videoBoostModules = {});
 
   modules.seek = (api) => {
-    // A wheel burst is one finger stroke, even if the browser reports several
-    // wheel events for it. A quiet gap starts the next configured seek stroke.
+    // Treat a wheel stroke as one seek, even when the browser emits many ticks.
     const WHEEL_STROKE_GAP_MS = 250;
+    const HOLD_DELAY_MS = 450;
     let rightSeekPress = null;
+    let leftSeekPress = null;
     let suppressContextMenu = false;
     let suppressContextMenuTimer = null;
+    let suppressLeftMouseupUntil = 0;
+    let leftClickSuppression = null;
     let wheelStrokeTimer = null;
     let wheelStrokeDirection = 0;
     let wheelStrokeVideo = null;
@@ -29,53 +32,67 @@
 
     function seekByStroke(video, direction) {
       const offset = direction > 0 ? api.forwardSeekSeconds : api.backwardSeekSeconds;
+      const startingTime = video.currentTime;
       const nextTime = Math.max(0, video.currentTime + direction * offset);
       video.currentTime = Number.isFinite(video.duration)
         ? Math.min(video.duration, nextTime)
         : nextTime;
+      return Math.round(Math.abs(video.currentTime - startingTime));
     }
 
     window.addEventListener('mousedown', (event) => {
-      if (!api.enabled || event.button !== 2) return;
+      if (!api.enabled || (event.button !== 0 && event.button !== 2)) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) return;
-      // Short right-click remains the browser context menu; holding right makes
-      // it a no-speed seek modifier when paired with wheel movement.
-      const video = api.videoAtPoint(event);
-      const press = { video, wheelUsed: false, longHeld: false, timer: null };
-      rightSeekPress = press;
+      const seekButton = api.swapMouseButtons ? 0 : 2;
+      if (event.button !== seekButton) return;
+
+      const press = {
+        video: api.videoAtPoint(event),
+        target: event.target,
+        wheelUsed: false,
+        longHeld: false,
+        timer: null
+      };
+      if (event.button === 2) rightSeekPress = press;
+      else leftSeekPress = press;
       press.timer = setTimeout(() => {
-        if (rightSeekPress === press) press.longHeld = true;
-      }, 450);
+        if (event.button === 2 ? rightSeekPress === press : leftSeekPress === press) {
+          press.longHeld = true;
+        }
+      }, HOLD_DELAY_MS);
     }, true);
 
     window.addEventListener('wheel', (event) => {
       if (!api.enabled || !api.seekEnabled) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) return;
       if (event.deltaY === 0) return;
+
       const pointerVideo = api.videoAtPoint(event);
-      // Left+wheel seeks without releasing the speed hold; right+wheel seeks
-      // without any speed change. Middle+wheel is left alone for normal wheel use.
-      const leftVideo = api.speedPress?.button === 0 ? api.speedPress.video : null;
-      const video = leftVideo || (rightSeekPress ? pointerVideo : null);
-      // Do not hijack normal scrolling unless the pointer is over the selected video.
+      const speedButton = api.swapMouseButtons ? 2 : 0;
+      const speedVideo = api.speedPress?.button === speedButton ? api.speedPress.video : null;
+      const seekPress = api.swapMouseButtons ? leftSeekPress : rightSeekPress;
+      // In default mode, left+wheel seeks while the left speed hold remains
+      // active. Right+wheel seeks on its own. Swapping roles mirrors this.
+      const video = speedVideo || (seekPress ? pointerVideo : null);
       if (!video || !api.pointIsOverVideo(video, event)) return;
-      if (leftVideo && pointerVideo && pointerVideo !== leftVideo) return;
-      if (rightSeekPress) rightSeekPress.video = video;
+      if (speedVideo && pointerVideo && pointerVideo !== speedVideo) return;
+      if (seekPress) seekPress.video = video;
 
       event.preventDefault();
       event.stopPropagation();
-      if (rightSeekPress) {
-        rightSeekPress.wheelUsed = true;
-        // Cancel the browser context menu only after right+wheel was used.
-        suppressRightContextMenuBriefly();
+      if (seekPress) {
+        seekPress.wheelUsed = true;
+        // A right seek hold should not open the browser menu on release.
+        if (seekPress === rightSeekPress) suppressRightContextMenuBriefly();
       }
 
-      // One wheel stroke seeks once; a 250 ms quiet period starts the next stroke.
+      // One stroke is one step; a quiet gap begins the next stroke.
       const direction = Math.sign(event.deltaY);
       const sameStroke = wheelStrokeTimer !== null &&
         direction === wheelStrokeDirection && video === wheelStrokeVideo;
       if (!sameStroke) {
-        seekByStroke(video, direction);
+        const soughtSeconds = seekByStroke(video, direction);
+        api.showSeekFeedback?.(video, direction, soughtSeconds);
       }
       clearTimeout(wheelStrokeTimer);
       wheelStrokeDirection = direction;
@@ -83,25 +100,68 @@
       wheelStrokeTimer = setTimeout(api.resetWheelStroke, WHEEL_STROKE_GAP_MS);
     }, { capture: true, passive: false });
 
-    function releaseRightSeek(event) {
-      if (event.button !== 2 || !rightSeekPress) return;
-      const press = rightSeekPress;
-      clearTimeout(press.timer);
-      if (press.wheelUsed || press.longHeld) suppressRightContextMenuBriefly();
-      rightSeekPress = null;
-      api.resetWheelStroke();
+    function releaseSeek(event) {
+      if (event.button === 2 && rightSeekPress) {
+        const press = rightSeekPress;
+        clearTimeout(press.timer);
+        if (press.wheelUsed || press.longHeld) suppressRightContextMenuBriefly();
+        if (press.wheelUsed) api.clearSeekFeedback?.(press.video);
+        rightSeekPress = null;
+        api.resetWheelStroke();
+      }
+
+      if (event.button === 0 && leftSeekPress) {
+        const press = leftSeekPress;
+        clearTimeout(press.timer);
+        if (press.wheelUsed) {
+          // Left+wheel is a seek gesture in swapped mode. Prevent its release
+          // from becoming a site click (which could pause the video).
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          suppressLeftMouseupUntil = Date.now() + 250;
+          leftClickSuppression = { target: press.target, expires: Date.now() + 600 };
+          api.clearSeekFeedback?.(press.video);
+        }
+        leftSeekPress = null;
+        api.resetWheelStroke();
+      }
     }
 
-    window.addEventListener('pointerup', releaseRightSeek, true);
-    window.addEventListener('mouseup', releaseRightSeek, true);
+    window.addEventListener('pointerup', releaseSeek, true);
+    window.addEventListener('mouseup', (event) => {
+      if (Date.now() < suppressLeftMouseupUntil && event.button === 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        suppressLeftMouseupUntil = 0;
+        return;
+      }
+      releaseSeek(event);
+    }, true);
+    window.addEventListener('click', (event) => {
+      const suppression = leftClickSuppression;
+      if (!suppression || Date.now() > suppression.expires) {
+        leftClickSuppression = null;
+        return;
+      }
+      const sameTarget = event.target === suppression.target ||
+        event.composedPath?.().includes(suppression.target);
+      if (event.button === 0 && sameTarget) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        leftClickSuppression = null;
+      }
+    }, true);
+
     window.addEventListener('blur', () => {
       if (rightSeekPress) clearTimeout(rightSeekPress.timer);
+      if (leftSeekPress) clearTimeout(leftSeekPress.timer);
       rightSeekPress = null;
+      leftSeekPress = null;
       api.resetWheelStroke();
     });
     window.addEventListener('contextmenu', (event) => {
-      // A long right hold or right+wheel seek is intentional; a short right-click
-      // still opens the normal menu.
+      // Ordinary right clicks stay native; long right holds and right+wheel
+      // seek gestures suppress the context menu.
       if (suppressContextMenu || rightSeekPress?.wheelUsed || rightSeekPress?.longHeld) {
         event.preventDefault();
         event.stopImmediatePropagation();

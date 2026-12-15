@@ -10,14 +10,10 @@
     // briefly, then 2x; a 10 ms reapply interval kept the requested rate active.
     // Other sites use 50 ms to avoid needless work during a short hold.
     const RATE_REAPPLY_INTERVAL_MS = /(^|\.)twitch\.tv$/i.test(location.hostname) ? 10 : 50;
-    const SPEED_BY_MOUSE_BUTTON = {
-      0: null, // Left button uses the adjustable speed shown in the popup.
-      1: 3.0   // Middle button; right is reserved for hold+wheel seeking.
-    };
-
     let clickSuppression = null;
     let suppressAuxClickUntil = 0;
     let suppressXMouseupUntil = 0;
+    let suppressRightContextMenuUntil = 0;
 
     function restorePlayback(press) {
       if (!press?.activated) return;
@@ -32,7 +28,7 @@
           control.speedHeld = false;
           control.actualSpeed = video.playbackRate;
           control.renderStatus?.();
-          api.setPopupActive(control, control.hovered);
+          api.setPopupActive(control, control.hovered || Boolean(control.seekFeedback));
         }
       };
       restore();
@@ -49,21 +45,23 @@
       clearInterval(press.rateInterval);
       api.speedPress = null;
       restorePlayback(press);
+      api.clearSeekFeedback?.(press.video);
       api.resetWheelStroke();
     }
 
     api.cancelSpeedPress = cancelPress;
 
     window.addEventListener('mousedown', (event) => {
-      if (!api.enabled || event.button < 0 || event.button > 1) return;
+      if (!api.enabled || event.button < 0 || event.button > 2) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) return;
+      const speedButton = api.swapMouseButtons ? 2 : 0;
+      if (event.button !== 1 && event.button !== speedButton) return;
       cancelPress();
       const video = api.videoAtPoint(event);
       if (!video) return;
 
       if (event.button === 1) event.preventDefault();
-      const configuredRate = SPEED_BY_MOUSE_BUTTON[event.button];
-      const rate = configuredRate === null ? api.leftClickSpeeds.get(video) : configuredRate;
+      const rate = event.button === 1 ? 3.0 : api.leftClickSpeeds.get(video);
       const press = {
         video,
         rate: Math.min(rate, MAX_SPEED),
@@ -116,6 +114,7 @@
       if (!api.speedPress?.activated || event.button !== api.speedPress.button) return;
       const press = api.speedPress;
       if (press.button === 1) suppressAuxClickUntil = Date.now() + 700;
+      if (press.button === 2) suppressRightContextMenuUntil = Date.now() + 700;
       if (press.button === 0) {
         clickSuppression = {
           button: 0,
@@ -144,6 +143,7 @@
       const press = api.speedPress;
       if (press.activated) {
         if (press.button === 1) suppressAuxClickUntil = Date.now() + 700;
+        if (press.button === 2) suppressRightContextMenuUntil = Date.now() + 700;
         if (press.button === 0) {
           clickSuppression = {
             button: 0,
@@ -187,6 +187,14 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         suppressAuxClickUntil = 0;
+      }
+    }, true);
+    window.addEventListener('contextmenu', (event) => {
+      const rightSpeedHold = api.swapMouseButtons && api.speedPress?.button === 2 && api.speedPress.activated;
+      if (rightSpeedHold || Date.now() < suppressRightContextMenuUntil) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        suppressRightContextMenuUntil = 0;
       }
     }, true);
   };
