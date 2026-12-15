@@ -1,0 +1,207 @@
+.video-speed-popup {
+  /* Keep a stable hover target while the single panel grows from its handle. */
+  position: absolute;
+  top: 0;
+  right: 24px;
+  z-index: 2147483647;
+  width: 108px;
+  height: 124px;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.4;
+  transition: opacity 0.2s ease;
+}
+
+.video-speed-popup.is-active {
+  opacity: 0.7;
+}
+
+.video-speed-panel {
+  /* The visible bar and expanded controls are the same growing surface. */
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 108px;
+  box-sizing: border-box;
+  height: 8px;
+  overflow: hidden;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.78);
+  border-radius: 0 0 6px 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  font: 12px Arial, sans-serif;
+  text-align: center;
+  pointer-events: auto;
+  transition: height 260ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+.video-speed-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-left-color: rgba(255, 255, 255, 0.2);
+  border-right-color: rgba(255, 255, 255, 0.2);
+  border-bottom-color: rgba(255, 255, 255, 0.4);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.video-speed-content {
+  /* The panel's height clips/reveals controls in place; they are not a second layer. */
+  padding: 1px 6px 6px;
+}
+
+.video-speed-popup:not(.is-hovered) .video-speed-content {
+  padding: 3.6px 6px;
+}
+
+.video-speed-popup.is-expanded .video-speed-panel::after {
+  /* The closed handle gets a subtle lower edge; the open card stays seamless. */
+  border-color: transparent;
+}
+
+.video-speed-header {
+  min-height: 27px;
+  display: flex;
+  align-items: center;
+}
+
+.video-speed-popup:not(.is-hovered) .video-speed-header {
+  min-height: 20px;
+}
+
+.video-speed-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 3px;
+  color: #fff;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.video-speed-popup:not(.is-hovered) .video-speed-label {
+  padding: 2px 3px;
+}
+
+.video-speed-prefix {
+  font-weight: 400;
+}
+
+.video-speed-prefix.is-hidden {
+  display: none;
+}
+
+.video-speed-value {
+  font-weight: 400;
+}
+
+
+/* Selection stays visible while open, but never leaves an outline on the edge tab. */
+.video-speed-popup.is-expanded .video-speed-label.is-selected {
+  border-color: #ddd;
+}
+
+.video-speed-controls {
+  overflow: hidden;
+}
+
+.video-speed-popup:not(.is-hovered) .video-speed-controls {
+  /* Keep the controls available only while the user hovers the panel. */
+  display: none;
+}
+
+.video-adjustment-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 0 3px;
+}
+
+.video-adjust-button {
+  box-sizing: border-box;
+  width: 26px;
+  height: 22px;
+  margin: 2px;
+  padding: 0;
+  color: #fff;
+  background: #444;
+  border: 0;
+  border-radius: 4px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.video-speed-reset {
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  margin: 2px 4px;
+  padding: 0;
+  color: #fff;
+  background: #555;
+  border: 0;
+  border-radius: 50%;
+  font: 14px/19px Arial, sans-serif;
+  cursor: pointer;
+}
+
+.video-seek-section {
+  padding-bottom: 0;
+}
+
+.video-seek-direction-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.video-seek-value,
+.video-seek-toggle {
+  min-width: 26px;
+  margin: 2px 0;
+  padding: 3px 5px;
+  color: #fff;
+  background: #333;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.video-seek-value.is-selected {
+  border-color: #ddd;
+}
+
+.video-seek-toggle {
+  background: #555;
+}
+
+.video-seek-toggle.is-disabled {
+  opacity: 0.5;
+  background: #222;
+}
+
+.video-speed-popup button:focus,
+.video-speed-popup button:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .video-speed-popup,
+  .video-speed-panel {
+    transition: none;
+  }
+
+}

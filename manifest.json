@@ -28,7 +28,8 @@
       "exclude_matches": [
 
       ],
-      "js": ["content.js"],
+      "css": ["content.css"],
+      "js": ["speed-controls.js", "seek-controls.js", "content.js"],
       "all_frames": true,
       "run_at": "document_idle"
     }
