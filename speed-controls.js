@@ -52,16 +52,17 @@
     window.addEventListener('mousedown', (event) => {
       if (!api.enabled || event.button < 0 || event.button > 2) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) return;
-      if (event.button !== 1 && event.button !== 0) return;
-      cancelPress();
+      const buttonName = ['left', 'middle', 'right'][event.button];
       const video = api.videoAtPoint(event);
       if (!video) return;
+      const buttonSettings = api.getMouseButtonSettings(video)[buttonName];
+      if (!buttonSettings.enabled) return;
+      cancelPress();
 
       if (event.button === 1) event.preventDefault();
-      const rate = event.button === 1 ? 3.0 : api.leftClickSpeeds.get(video);
       const press = {
         video,
-        rate: Math.min(rate, MAX_SPEED),
+        rate: Math.min(buttonSettings.speed, MAX_SPEED),
         activated: false,
         timer: null,
         rateInterval: null,
@@ -146,6 +147,7 @@
       cancelPress();
     }, true);
     window.addEventListener('dblclick', (event) => {
+      if (event.target.closest?.('[data-mouse-speed-button]')) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) {
         event.preventDefault();
         event.stopImmediatePropagation();

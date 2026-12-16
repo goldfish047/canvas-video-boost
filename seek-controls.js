@@ -41,8 +41,10 @@
     window.addEventListener('mousedown', (event) => {
       if (!api.enabled || event.button !== 2) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) return;
+      const video = api.videoAtPoint(event);
+      if (!video || !api.isMouseButtonEnabled(video, 'right')) return;
       const press = {
-        video: api.videoAtPoint(event),
+        video,
         wheelUsed: false,
         longHeld: false,
         timer: null
@@ -60,8 +62,8 @@
 
       const pointerVideo = api.videoAtPoint(event);
       const leftVideo = api.speedPress?.button === 0 ? api.speedPress.video : null;
-      // Left+wheel seeks while the left speed hold remains active; right+wheel
-      // seeks on its own without changing speed.
+      // Left+wheel seeks during a left speed hold. Right+wheel seeks during an
+      // enabled right-button hold, so it can seek and apply its configured speed.
       const video = leftVideo || (rightSeekPress ? pointerVideo : null);
       if (!video || !api.pointIsOverVideo(video, event)) return;
       if (leftVideo && pointerVideo && pointerVideo !== leftVideo) return;

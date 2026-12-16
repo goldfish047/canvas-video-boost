@@ -2,7 +2,12 @@
   const VIDEO_MARKER = 'speedControlAttached';
   const MIN_SPEED = 0.1;
   const MAX_SPEED = 16;
-  const DEFAULT_LEFT_CLICK_SPEED = 2.0;
+  const DEFAULT_MOUSE_BUTTON_SETTINGS = {
+    left: { speed: 2.0, enabled: true },
+    middle: { speed: 3.0, enabled: true },
+    right: { speed: 1.0, enabled: true }
+  };
+  const MOUSE_BUTTONS = ['left', 'middle', 'right'];
   const SPEED_HOLD_INITIAL_DELAY_MS = 350;
   const SPEED_HOLD_REPEAT_MS = 80;
   const SEEK_FEEDBACK_DURATION_MS = 1500;
@@ -19,7 +24,7 @@
   const api = {
     enabled: true,
     controls: new Map(),
-    leftClickSpeeds: new WeakMap(),
+    mouseButtonSettings: new WeakMap(),
     speedPress: null,
     forwardSeekSeconds: DEFAULT_FORWARD_SEEK_SECONDS,
     backwardSeekSeconds: DEFAULT_BACKWARD_SEEK_SECONDS,
@@ -28,6 +33,17 @@
     resetWheelStroke: null,
     cancelSpeedPress: null
   };
+
+  function getMouseButtonSettings(video) {
+    let settings = api.mouseButtonSettings.get(video);
+    if (!settings) {
+      settings = Object.fromEntries(MOUSE_BUTTONS.map((button) => [
+        button, { ...DEFAULT_MOUSE_BUTTON_SETTINGS[button] }
+      ]));
+      api.mouseButtonSettings.set(video, settings);
+    }
+    return settings;
+  }
 
   function normalizeSeekSeconds(value, fallback) {
     const seconds = Number(value);
@@ -110,7 +126,8 @@
 
   function renderControlStatus(control) {
     const feedback = control.seekFeedback;
-    const targetSpeed = api.leftClickSpeeds.get(control.video) ?? DEFAULT_LEFT_CLICK_SPEED;
+    const selectedButton = control.selectedMouseButton;
+    const targetSpeed = getMouseButtonSettings(control.video)[selectedButton].speed;
     const shownSpeed = control.speedHeld ? control.actualSpeed : targetSpeed;
     control.seekReadout.textContent = feedback
       ? `${feedback.direction < 0 ? '-' : '+'}${feedback.seconds} sec`
@@ -137,6 +154,12 @@
     control.seekLineTrack.appendChild(line);
   }
 
+  function animateSeekArrow(readout) {
+    readout.classList.remove('is-poking');
+    void readout.offsetWidth;
+    readout.classList.add('is-poking');
+  }
+
   function showSeekFeedback(video, direction, seconds) {
     const control = api.controls.get(video);
     if (!control || seconds <= 0) return;
@@ -148,6 +171,7 @@
     clearTimeout(control.seekFeedbackTimer);
     renderControlStatus(control);
     setPopupActive(control, true);
+    animateSeekArrow(control.seekReadout);
     showSeekLine(control, direction);
     control.seekFeedbackTimer = setTimeout(() => {
       control.seekFeedback = null;
@@ -169,6 +193,7 @@
 
   function updateSeekControls(control) {
     const selection = api.selectedAdjustment;
+    const buttonSettings = getMouseButtonSettings(control.video);
     renderControlStatus(control);
     control.backward.textContent = `${api.backwardSeekSeconds}s`;
     control.forward.textContent = `${api.forwardSeekSeconds}s`;
@@ -179,6 +204,16 @@
     control.forward.classList.toggle('is-selected', selection?.type === 'seek' && selection.direction === 'forward');
     control.backward.setAttribute('aria-pressed', String(selection?.type === 'seek' && selection.direction === 'backward'));
     control.forward.setAttribute('aria-pressed', String(selection?.type === 'seek' && selection.direction === 'forward'));
+    control.mouseButtons.forEach((buttonControl) => {
+      const { button, element } = buttonControl;
+      const settings = buttonSettings[button];
+      const selected = control.selectedMouseButton === button;
+      element.classList.toggle('is-selected', selected);
+      element.classList.toggle('is-disabled', !settings.enabled);
+      element.setAttribute('aria-pressed', String(selected));
+      element.setAttribute('aria-label', `${button} mouse button, ${settings.speed.toFixed(1)}x, ${settings.enabled ? 'enabled' : 'disabled'}`);
+      element.title = `${button[0].toUpperCase() + button.slice(1)}: ${settings.speed.toFixed(1)}x, ${settings.enabled ? 'enabled' : 'disabled'}. Click to select; double-click to toggle.`;
+    });
   }
 
   function adjustSelectedValue(delta, sourceVideo) {
@@ -186,9 +221,14 @@
     // Speed is the default target. Selecting a seek value temporarily routes the
     // shared +/- pair to one-second seek-setting changes instead.
     if (selection?.type !== 'seek' && api.controls.has(sourceVideo)) {
-      const current = api.leftClickSpeeds.get(sourceVideo) ?? DEFAULT_LEFT_CLICK_SPEED;
+      const control = api.controls.get(sourceVideo);
+      const button = selection?.type === 'speed' && selection.video === sourceVideo
+        ? selection.button
+        : control.selectedMouseButton;
+      const buttonSettings = getMouseButtonSettings(sourceVideo)[button];
+      const current = buttonSettings.speed;
       const speed = Math.round(Math.min(MAX_SPEED, Math.max(MIN_SPEED, current + delta)) * 10) / 10;
-      api.leftClickSpeeds.set(sourceVideo, speed);
+      buttonSettings.speed = speed;
       api.controls.forEach(updateSeekControls);
       return;
     }
@@ -260,7 +300,7 @@
     if (!host) return;
 
     video.dataset[VIDEO_MARKER] = 'true';
-    api.leftClickSpeeds.set(video, DEFAULT_LEFT_CLICK_SPEED);
+    getMouseButtonSettings(video);
 
     const popup = document.createElement('div');
     const panel = document.createElement('div');
@@ -280,6 +320,15 @@
     const backward = document.createElement('button');
     const seekToggle = document.createElement('button');
     const forward = document.createElement('button');
+    const mouseButtonRow = document.createElement('div');
+    const mouseButtons = MOUSE_BUTTONS.map((button) => {
+      const element = document.createElement('button');
+      element.type = 'button';
+      element.className = 'video-mouse-button';
+      element.textContent = button[0].toUpperCase();
+      element.dataset.mouseSpeedButton = button;
+      return { button, element };
+    });
 
     popup.className = 'video-speed-popup';
     popup.dataset.videoSpeedControl = 'true';
@@ -322,13 +371,18 @@
     seekToggle.setAttribute('aria-label', 'Toggle seek controls');
     seekDirectionRow.append(backward, seekToggle, forward);
     seekSection.append(seekDirectionRow);
+    mouseButtonRow.className = 'video-mouse-button-row';
+    mouseButtonRow.setAttribute('aria-label', 'Mouse speed settings: click to select, double-click to enable or disable');
+    mouseButtons.forEach(({ element }) => mouseButtonRow.append(element));
     adjustmentRow.append(speedDecrease, speedReset, speedIncrease);
-    controlsPanel.append(adjustmentRow, seekSection);
+    controlsPanel.append(adjustmentRow, seekSection, mouseButtonRow);
 
     const control = {
       video, popup, panel, seekLineTrack, panelContent, label, seekReadout, speedValue,
       backward, forward, toggle: seekToggle, hovered: false, speedHeld: false,
-      actualSpeed: DEFAULT_LEFT_CLICK_SPEED,
+      actualSpeed: getMouseButtonSettings(video).left.speed,
+      selectedMouseButton: 'left',
+      mouseButtons,
       seekFeedback: null,
       seekFeedbackTimer: null
     };
@@ -360,8 +414,9 @@
     popup.addEventListener('mouseenter', openPanel);
     popup.addEventListener('mouseleave', schedulePanelClose);
 
-    const selectSpeed = () => {
-      api.selectedAdjustment = { type: 'speed', video };
+    const selectSpeed = (button = 'left') => {
+      control.selectedMouseButton = button;
+      api.selectedAdjustment = { type: 'speed', video, button };
       api.controls.forEach(updateSeekControls);
     };
     const selectSeekDirection = (direction) => {
@@ -369,8 +424,19 @@
       api.controls.forEach(updateSeekControls);
     };
     label.addEventListener('click', () => {
-      selectSpeed();
+      selectSpeed(control.selectedMouseButton);
       label.blur();
+    });
+    mouseButtons.forEach(({ button, element }) => {
+      element.addEventListener('click', () => selectSpeed(button));
+      element.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const settings = getMouseButtonSettings(video)[button];
+        settings.enabled = !settings.enabled;
+        api.controls.forEach(updateSeekControls);
+        element.blur();
+      });
     });
     // Select on press as well as click so the shared +/- buttons know the
     // intended seek value even if the site's player swallows the release click.
@@ -406,7 +472,10 @@
         }
         persistSeekSettings();
       } else {
-        api.leftClickSpeeds.set(video, DEFAULT_LEFT_CLICK_SPEED);
+        const button = selection?.type === 'speed' && selection.video === video
+          ? selection.button
+          : control.selectedMouseButton;
+        getMouseButtonSettings(video)[button].speed = DEFAULT_MOUSE_BUTTON_SETTINGS[button].speed;
       }
       api.controls.forEach(updateSeekControls);
       speedReset.blur();
@@ -418,7 +487,7 @@
     popup.addEventListener('click', (event) => {
     // The shared +/- pair adjusts speed by default. Clicking a seek value routes
     // those same buttons to its seconds; hover alone never changes that target.
-      if (!event.target.closest?.('[data-adjustment-selection], [data-seek-value], .video-adjust-button, .video-speed-reset')) {
+      if (!event.target.closest?.('[data-adjustment-selection], [data-seek-value], [data-mouse-speed-button], .video-adjust-button, .video-speed-reset')) {
         api.selectedAdjustment = null;
         api.controls.forEach(updateSeekControls);
       }
@@ -473,6 +542,8 @@
 
   api.videoAtPoint = videoAtPoint;
   api.pointIsOverVideo = pointIsOverVideo;
+  api.getMouseButtonSettings = getMouseButtonSettings;
+  api.isMouseButtonEnabled = (video, button) => getMouseButtonSettings(video)[button].enabled;
   api.setPopupActive = setPopupActive;
   api.showSeekFeedback = showSeekFeedback;
   api.clearSeekFeedback = clearSeekFeedback;
