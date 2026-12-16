@@ -6,14 +6,13 @@
   const SPEED_HOLD_INITIAL_DELAY_MS = 350;
   const SPEED_HOLD_REPEAT_MS = 80;
   const SEEK_FEEDBACK_DURATION_MS = 1500;
-  const SEEK_FEEDBACK_FADE_MS = 180;
   const STATUS_PANEL_BASE_WIDTH = 108;
   const SPEED_STATUS_PANEL_WIDTH = 58;
   const COMBINED_SEEK_EXTRA_WIDTH = 64;
   const STATUS_PANEL_RIGHT_INSET = 40;
   // User defaults: forward 3s and backward 5s; values can be changed in the popup.
   const DEFAULT_FORWARD_SEEK_SECONDS = 3;
-  const DEFAULT_BACKWARD_SEEK_SECONDS = 5;
+  const DEFAULT_BACKWARD_SEEK_SECONDS = 6;
   const MIN_SEEK_SECONDS = 1;
   const MAX_SEEK_SECONDS = 60;
 
@@ -25,7 +24,6 @@
     forwardSeekSeconds: DEFAULT_FORWARD_SEEK_SECONDS,
     backwardSeekSeconds: DEFAULT_BACKWARD_SEEK_SECONDS,
     seekEnabled: true, // Seek is on by default in each tab.
-    swapMouseButtons: false,
     selectedAdjustment: null,
     resetWheelStroke: null,
     cancelSpeedPress: null
@@ -39,10 +37,9 @@
 
   function loadSeekSettings() {
     try {
-      // sessionStorage keeps seek settings in this tab instead of letting one tab
-      // unexpectedly change the values in another tab via chrome.storage.sync.
+      // Keep seek values scoped to this tab. Sync storage made a change in one
+      // tab unexpectedly alter the controls in another tab.
       const saved = JSON.parse(sessionStorage.getItem('videoSpeedSeekSettings') || 'null');
-      api.swapMouseButtons = sessionStorage.getItem('videoSpeedMouseSwap') === 'true';
       if (!saved) return;
       api.forwardSeekSeconds = normalizeSeekSeconds(saved.forwardSeekSeconds, DEFAULT_FORWARD_SEEK_SECONDS);
       api.backwardSeekSeconds = normalizeSeekSeconds(saved.backwardSeekSeconds, DEFAULT_BACKWARD_SEEK_SECONDS);
@@ -64,10 +61,10 @@
     const expanded = control.hovered || control.speedHeld || Boolean(control.seekFeedback);
     control.popup.classList.toggle('is-hovered', control.hovered);
     control.popup.classList.toggle('is-expanded', expanded);
+    control.popup.classList.toggle('is-seek-feedback', Boolean(control.seekFeedback));
     const compactStatus = expanded && !control.hovered;
     control.popup.classList.toggle('is-compact-status', compactStatus);
     const combinedStatus = control.speedHeld && Boolean(control.seekFeedback);
-    control.popup.classList.toggle('is-combined-status', combinedStatus);
     const readoutWidth = control.seekReadout.getBoundingClientRect().width;
     // The compact combined row starts with the narrow speed badge and adds
     // only the readout's width. The wider hover menu keeps its own base width.
@@ -97,6 +94,9 @@
     const collapsedHeight = parseFloat(
       getComputedStyle(control.popup).getPropertyValue('--collapsed-panel-height')
     ) || 10;
+    control.popup.style.height = expanded
+      ? `${control.panelContent.scrollHeight}px`
+      : `${collapsedHeight}px`;
     control.panel.style.height = expanded
       ? `${control.panelContent.scrollHeight}px`
       : `${collapsedHeight}px`;
@@ -118,22 +118,23 @@
     control.seekReadout.classList.toggle('is-visible', Boolean(feedback));
     control.seekReadout.classList.toggle('is-backward', Boolean(feedback && feedback.direction < 0));
     control.seekReadout.classList.toggle('is-forward', Boolean(feedback && feedback.direction > 0));
-    control.seekReadout.classList.toggle('is-combined', Boolean(feedback && control.speedHeld));
     control.label.classList.toggle('is-combined', Boolean(feedback && control.speedHeld));
     control.label.classList.toggle('is-speed-only', Boolean(control.speedHeld && !feedback));
     control.label.classList.toggle('is-backward', Boolean(feedback && control.speedHeld && feedback.direction < 0));
     control.label.classList.toggle('is-forward', Boolean(feedback && control.speedHeld && feedback.direction > 0));
     control.speedValue.classList.toggle('is-hidden', Boolean(feedback) && !control.speedHeld);
     control.speedValue.textContent = `${shownSpeed.toFixed(1)}x`;
-    control.swapButton.classList.toggle('is-swapped', api.swapMouseButtons);
-    control.swapButton.setAttribute('aria-pressed', String(api.swapMouseButtons));
-    control.swapButton.title = api.swapMouseButtons
-      ? 'Right hold speeds up; left hold plus scroll seeks'
-      : 'Left hold speeds up; right hold plus scroll seeks';
     control.label.classList.toggle('is-selected', api.selectedAdjustment?.type === 'speed' &&
       api.selectedAdjustment.video === control.video);
     control.label.setAttribute('aria-pressed', String(api.selectedAdjustment?.type === 'speed' &&
       api.selectedAdjustment.video === control.video));
+  }
+
+  function showSeekLine(control, direction) {
+    const line = document.createElement('span');
+    line.className = `video-seek-line ${direction < 0 ? 'is-backward' : 'is-forward'}`;
+    line.addEventListener('animationend', () => line.remove(), { once: true });
+    control.seekLineTrack.appendChild(line);
   }
 
   function showSeekFeedback(video, direction, seconds) {
@@ -145,18 +146,15 @@
       seconds: continues ? control.seekFeedback.seconds + seconds : seconds
     };
     clearTimeout(control.seekFeedbackTimer);
-    control.seekReadout.classList.remove('is-fading');
     renderControlStatus(control);
     setPopupActive(control, true);
+    showSeekLine(control, direction);
     control.seekFeedbackTimer = setTimeout(() => {
-      control.seekReadout.classList.add('is-fading');
-      control.seekFeedbackTimer = setTimeout(() => {
-        control.seekFeedback = null;
-        control.seekReadout.classList.remove('is-visible', 'is-fading');
-        renderControlStatus(control);
-        setPopupActive(control, control.hovered || control.speedHeld);
-      }, SEEK_FEEDBACK_FADE_MS);
-    }, SEEK_FEEDBACK_DURATION_MS - SEEK_FEEDBACK_FADE_MS);
+      control.seekFeedback = null;
+      control.seekReadout.classList.remove('is-visible');
+      renderControlStatus(control);
+      setPopupActive(control, control.hovered || control.speedHeld);
+    }, SEEK_FEEDBACK_DURATION_MS);
   }
 
   function clearSeekFeedback(video) {
@@ -164,7 +162,7 @@
     if (!control?.seekFeedback) return;
     clearTimeout(control.seekFeedbackTimer);
     control.seekFeedback = null;
-    control.seekReadout.classList.remove('is-visible', 'is-fading', 'is-pulsing');
+    control.seekReadout.classList.remove('is-visible');
     renderControlStatus(control);
     setPopupActive(control, control.hovered || control.speedHeld);
   }
@@ -181,17 +179,6 @@
     control.forward.classList.toggle('is-selected', selection?.type === 'seek' && selection.direction === 'forward');
     control.backward.setAttribute('aria-pressed', String(selection?.type === 'seek' && selection.direction === 'backward'));
     control.forward.setAttribute('aria-pressed', String(selection?.type === 'seek' && selection.direction === 'forward'));
-  }
-
-  function pulseSelectedSeekValue(video) {
-    const selection = api.selectedAdjustment;
-    if (selection?.type !== 'seek') return;
-    const control = api.controls.get(video);
-    if (!control) return;
-    const button = selection.direction === 'forward' ? control.forward : control.backward;
-    button.classList.remove('is-adjusting');
-    void button.offsetWidth;
-    button.classList.add('is-adjusting');
   }
 
   function adjustSelectedValue(delta, sourceVideo) {
@@ -214,7 +201,6 @@
     }
     persistSeekSettings();
     api.controls.forEach(updateSeekControls);
-    pulseSelectedSeekValue(sourceVideo);
   }
 
   let activeAdjustmentHold = null;
@@ -278,12 +264,12 @@
 
     const popup = document.createElement('div');
     const panel = document.createElement('div');
+    const seekLineTrack = document.createElement('div');
     const panelContent = document.createElement('div');
     const header = document.createElement('div');
     const label = document.createElement('button');
     const seekReadout = document.createElement('span');
     const speedValue = document.createElement('strong');
-    const swapButton = document.createElement('button');
     const controlsPanel = document.createElement('div');
     const adjustmentRow = document.createElement('div');
     const speedDecrease = document.createElement('button');
@@ -299,6 +285,8 @@
     popup.dataset.videoSpeedControl = 'true';
     popup.setAttribute('aria-label', 'Video speed controls');
     panel.className = 'video-speed-panel';
+    seekLineTrack.className = 'video-seek-line-track';
+    seekLineTrack.setAttribute('aria-hidden', 'true');
     panelContent.className = 'video-speed-content';
     header.className = 'video-speed-header';
     label.className = 'video-speed-label';
@@ -308,11 +296,6 @@
     seekReadout.className = 'video-seek-readout';
     speedValue.className = 'video-speed-value';
     label.append(seekReadout, speedValue);
-    swapButton.className = 'video-button-swap';
-    swapButton.type = 'button';
-    swapButton.textContent = String.fromCharCode(0x21c4);
-    swapButton.setAttribute('aria-label', 'Swap left and right hold actions');
-    swapButton.title = 'Left hold speeds up; right hold plus scroll seeks';
     speedDecrease.className = speedIncrease.className = 'video-adjust-button video-speed-adjust';
     speedDecrease.type = speedIncrease.type = speedReset.type = 'button';
     speedDecrease.textContent = '-';
@@ -321,7 +304,7 @@
     speedReset.textContent = String.fromCharCode(0x21bb);
     speedReset.title = 'Reset selected setting to its default';
     speedReset.setAttribute('aria-label', 'Reset selected setting to its default');
-    header.append(label, swapButton);
+    header.append(label);
 
     controlsPanel.className = 'video-speed-controls';
     adjustmentRow.className = 'video-adjustment-row';
@@ -343,9 +326,11 @@
     controlsPanel.append(adjustmentRow, seekSection);
 
     const control = {
-      video, popup, panel, panelContent, label, seekReadout, speedValue, swapButton,
-      host, backward, forward, toggle: seekToggle, hovered: false, speedHeld: false,
-      actualSpeed: DEFAULT_LEFT_CLICK_SPEED, seekFeedback: null, seekFeedbackTimer: null
+      video, popup, panel, seekLineTrack, panelContent, label, seekReadout, speedValue,
+      backward, forward, toggle: seekToggle, hovered: false, speedHeld: false,
+      actualSpeed: DEFAULT_LEFT_CLICK_SPEED,
+      seekFeedback: null,
+      seekFeedbackTimer: null
     };
     api.controls.set(video, control);
     updateSeekControls(control);
@@ -360,7 +345,7 @@
     const schedulePanelClose = () => {
       clearTimeout(closePanelTimer);
       closePanelTimer = setTimeout(() => {
-        if (panel.matches(':hover')) return;
+        if (popup.matches(':hover')) return;
         control.hovered = false;
         // The speed outline is a temporary menu selection; leaving the menu
         // clears it so later speed holds do not carry the outline into status.
@@ -370,10 +355,10 @@
         }
         const speedHeld = api.speedPress?.video === video && api.speedPress.activated;
         setPopupActive(control, speedHeld || Boolean(control.seekFeedback));
-      }, 100);
+      }, 200);
     };
-    panel.addEventListener('mouseenter', openPanel);
-    panel.addEventListener('mouseleave', schedulePanelClose);
+    popup.addEventListener('mouseenter', openPanel);
+    popup.addEventListener('mouseleave', schedulePanelClose);
 
     const selectSpeed = () => {
       api.selectedAdjustment = { type: 'speed', video };
@@ -386,15 +371,6 @@
     label.addEventListener('click', () => {
       selectSpeed();
       label.blur();
-    });
-    swapButton.addEventListener('click', () => {
-      api.swapMouseButtons = !api.swapMouseButtons;
-      try {
-        sessionStorage.setItem('videoSpeedMouseSwap', String(api.swapMouseButtons));
-      } catch (_) {}
-      api.cancelSpeedPress?.();
-      api.controls.forEach(updateSeekControls);
-      swapButton.blur();
     });
     // Select on press as well as click so the shared +/- buttons know the
     // intended seek value even if the site's player swallows the release click.
@@ -433,16 +409,16 @@
         api.leftClickSpeeds.set(video, DEFAULT_LEFT_CLICK_SPEED);
       }
       api.controls.forEach(updateSeekControls);
-      if (selection?.type === 'seek') pulseSelectedSeekValue(video);
       speedReset.blur();
     });
 
     panelContent.append(header, controlsPanel);
-    panel.append(panelContent);
+    panel.append(panelContent, seekLineTrack);
     popup.append(panel);
     popup.addEventListener('click', (event) => {
-      // Selection stays visible while using the shared +/- pair; other popup clicks clear it.
-      if (!event.target.closest?.('[data-adjustment-selection], [data-seek-value], .video-adjust-button, .video-speed-reset, .video-button-swap')) {
+    // The shared +/- pair adjusts speed by default. Clicking a seek value routes
+    // those same buttons to its seconds; hover alone never changes that target.
+      if (!event.target.closest?.('[data-adjustment-selection], [data-seek-value], .video-adjust-button, .video-speed-reset')) {
         api.selectedAdjustment = null;
         api.controls.forEach(updateSeekControls);
       }
@@ -472,8 +448,9 @@
       })
       .sort((a, b) => a.clientWidth * a.clientHeight - b.clientWidth * b.clientHeight)[0] || null;
     if (underPointer) return underPointer;
-    // Twitch users asked to keep the pointer away so player controls fade; its
-    // single main VOD remains the target anywhere else on the page.
+    // On Twitch, speed holds can happen away from the video so its controls
+    // fade. Twitch VOD pages usually have one active player, so use that player
+    // as the fallback; other multi-video sites still require a hovered video.
     if (/(^|\.)twitch\.tv$/i.test(location.hostname)) {
       return [...api.controls.keys()]
         .filter((video) => {
@@ -486,8 +463,8 @@
   }
 
   function pointIsOverVideo(video, event) {
-    // Seeking is stricter than Twitch speed-up: wheel input off-video should
-    // still scroll the page, and multi-video pages must seek only the hovered video.
+    // Keep wheel seeking tied to the video under the pointer. This preserves
+    // normal page scrolling and avoids seeking every video on multi-video pages.
     if (event.composedPath?.().includes(video)) return true;
     const rect = video.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 && event.clientX >= rect.left &&
@@ -503,7 +480,7 @@
 
   chrome.storage.sync.get({ extensionEnabled: true }, (result) => {
     api.enabled = result.extensionEnabled !== false;
-    // Load the behavior modules before video discovery; they share this per-frame API/state.
+    // These modules own separate gestures but share the per-frame video/control state.
     globalThis.__videoBoostModules.speed(api);
     globalThis.__videoBoostModules.seek(api);
 

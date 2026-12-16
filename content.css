@@ -6,12 +6,20 @@
   right: 40px;
   z-index: 2147483647;
   width: 108px;
-  height: 124px;
-  pointer-events: none;
+  height: var(--collapsed-panel-height);
+  pointer-events: auto;
   user-select: none;
   opacity: 0.2;
   transition: opacity 0.2s ease, width 220ms cubic-bezier(0.2, 0.75, 0.25, 1),
     right 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+/* Invisible 6px cushion lets the pointer drift just outside the visible menu. */
+.video-speed-popup.is-hovered::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  z-index: 0;
 }
 
 .video-speed-popup.is-active {
@@ -19,6 +27,16 @@
 }
 
 .video-speed-popup.is-compact-status {
+  /* Dim the edge tab's surface and text during speed/seek feedback. */
+  opacity: 1;
+}
+
+.video-speed-popup.is-compact-status .video-speed-panel {
+  background: rgba(0, 0, 0, 0.234);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.09);
+}
+
+.video-speed-popup.is-compact-status .video-speed-content {
   opacity: 0.3;
 }
 
@@ -30,9 +48,27 @@
   transition: height 260ms cubic-bezier(0.2, 0.75, 0.25, 1);
 }
 
+.video-speed-popup.is-hovered .video-speed-panel {
+  transition: height 360ms cubic-bezier(0.2, 0.75, 0.25, 1),
+    width 220ms cubic-bezier(0.2, 0.75, 0.25, 1),
+    right 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+/* Seek feedback appears/disappears immediately; hover-menu motion is separate. */
+.video-speed-popup.is-seek-feedback:not(.is-hovered),
+.video-speed-popup.is-seek-feedback:not(.is-hovered) .video-speed-panel {
+  transition: none;
+}
+
 .video-speed-panel {
   /* The visible bar and expanded controls are the same growing surface. */
+  --seek-line-duration: 1100ms;
+  --seek-line-tail-opacity: 0.2;
+  --seek-line-middle-opacity: 0.55;
+  --seek-line-head-opacity: 1;
+  --seek-line-blur: 5px;
   position: absolute;
+  z-index: 1;
   top: 0;
   right: 0;
   width: 108px;
@@ -63,6 +99,46 @@
   pointer-events: none;
 }
 
+/* Each seek gets its own smooth, fading light segment along the lower edge. */
+.video-seek-line-track {
+  position: absolute;
+  z-index: 2;
+  right: 7px;
+  bottom: 1px;
+  left: 7px;
+  height: 3px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.video-seek-line {
+  position: absolute;
+  bottom: 0;
+  width: 80%;
+  height: 100%;
+  border-radius: 999px;
+  opacity: 0;
+  filter: drop-shadow(0 0 var(--seek-line-blur) rgba(142, 234, 255, 0.9));
+}
+
+.video-seek-line.is-forward {
+  left: -80%;
+  background: linear-gradient(90deg,
+    rgba(142, 234, 255, var(--seek-line-tail-opacity)) 0%,
+    rgba(142, 234, 255, var(--seek-line-middle-opacity)) 55%,
+    rgba(200, 245, 255, var(--seek-line-head-opacity)) 100%);
+  animation: seek-line-forward var(--seek-line-duration) linear forwards;
+}
+
+.video-seek-line.is-backward {
+  right: -80%;
+  background: linear-gradient(270deg,
+    rgba(142, 234, 255, var(--seek-line-tail-opacity)) 0%,
+    rgba(142, 234, 255, var(--seek-line-middle-opacity)) 55%,
+    rgba(200, 245, 255, var(--seek-line-head-opacity)) 100%);
+  animation: seek-line-backward var(--seek-line-duration) linear forwards;
+}
+
 .video-speed-content {
   /* The panel's height clips/reveals controls in place; they are not a second layer. */
   padding: 1px 6px 6px;
@@ -79,7 +155,7 @@
 
 .video-speed-header {
   position: relative;
-  min-height: 27px;
+  min-height: 25px;
   display: flex;
   align-items: center;
 }
@@ -103,7 +179,7 @@
   width: 100%;
   box-sizing: border-box;
   min-width: 0;
-  padding: 5px 3px;
+  padding: 3px 3px;
   color: #fff;
   background: transparent;
   border: 1px solid transparent;
@@ -118,40 +194,15 @@
 }
 
 .video-speed-value {
+  display: inline-block;
+  padding-inline: 5px;
   font-weight: 400;
+  border-radius: 3px;
+  outline: 1px solid transparent;
+  outline-offset: 4px;
 }
 
-.video-button-swap {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  z-index: 1;
-  box-sizing: border-box;
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-left: 2px;
-  padding: 0;
-  color: #fff;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  font: 14px/18px Arial, sans-serif;
-  opacity: 0.8;
-  transform: translateY(-50%);
-  cursor: pointer;
-}
-
-.video-button-swap.is-swapped {
-  background: #555;
-  border-color: rgba(255, 255, 255, 0.45);
-}
-
-.video-speed-popup:not(.is-hovered) .video-button-swap {
-  display: none;
-}
-
-.video-speed-label .is-hidden {
+.video-speed-value.is-hidden {
   display: none;
 }
 
@@ -203,11 +254,9 @@
   font-size: 11px;
   font-weight: 700;
   opacity: 0;
-  transition: opacity 180ms ease;
 }
 
 .video-seek-readout.is-visible { display: inline-flex; opacity: 1; }
-.video-seek-readout.is-fading { opacity: 0; }
 
 .video-speed-label.is-combined .video-seek-readout {
   position: absolute;
@@ -228,8 +277,8 @@
 .video-seek-readout.is-forward::after { content: '>>'; margin-left: 3px; }
 
 /* Selection stays visible while open, but never leaves an outline on the edge tab. */
-.video-speed-popup.is-expanded .video-speed-label.is-selected {
-  border-color: #ddd;
+.video-speed-popup.is-expanded .video-speed-label.is-selected .video-speed-value {
+  outline-color: #ddd;
 }
 
 .video-speed-controls {
@@ -304,10 +353,6 @@
   border-color: #ddd;
 }
 
-.video-seek-value.is-selected.is-adjusting {
-  animation: seek-value-glow 340ms linear;
-}
-
 .video-seek-toggle {
   background: #555;
 }
@@ -328,9 +373,24 @@
   .video-speed-panel {
     transition: none;
   }
+  .video-seek-line { animation-duration: 1ms !important; }
 }
 
-@keyframes seek-value-glow {
-  0%, 100% { box-shadow: 0 0 0 rgba(255, 255, 255, 0); }
-  14%, 70% { box-shadow: 0 0 7px rgba(255, 255, 255, 0.9); border-color: #fff; }
+/* The 80% body places its tail 20% into the track when its head arrives. */
+@keyframes seek-line-forward {
+  0% { opacity: 0; }
+  12% { opacity: var(--seek-line-middle-opacity); }
+  28% { opacity: 1; }
+  65% { left: 20%; opacity: 1; }
+  100% { left: 20%; opacity: 0; }
 }
+
+@keyframes seek-line-backward {
+  0% { opacity: 0; }
+  12% { opacity: var(--seek-line-middle-opacity); }
+  28% { opacity: 1; }
+  65% { right: 20%; opacity: 1; }
+  100% { right: 20%; opacity: 0; }
+}
+
+

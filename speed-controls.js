@@ -6,14 +6,12 @@
     const HOLD_DELAY_MS = 450;
     const MIN_SPEED = 0.1;
     const MAX_SPEED = 16;
-    // Twitch's player resets direct rate changes to 2x. DevTools showed 10x
-    // briefly, then 2x; a 10 ms reapply interval kept the requested rate active.
-    // Other sites use 50 ms to avoid needless work during a short hold.
+    // Directly setting the video element bypasses player-menu caps (such as
+    // YouTube's 2x menu limit). Twitch can then overwrite the element's rate,
+    // so reapply while held; use a slower interval on other sites.
     const RATE_REAPPLY_INTERVAL_MS = /(^|\.)twitch\.tv$/i.test(location.hostname) ? 10 : 50;
     let clickSuppression = null;
-    let suppressAuxClickUntil = 0;
     let suppressXMouseupUntil = 0;
-    let suppressRightContextMenuUntil = 0;
 
     function restorePlayback(press) {
       if (!press?.activated) return;
@@ -32,8 +30,8 @@
         }
       };
       restore();
-      // Some players update playback after their release handlers run, so restore
-      // once immediately and again after those page handlers have had a turn.
+      // Restore around the site's own release handlers. X/Twitter briefly pauses
+      // on left-button release, while other players may restore their own rate.
       setTimeout(restore, 0);
       setTimeout(restore, 100);
     }
@@ -54,8 +52,7 @@
     window.addEventListener('mousedown', (event) => {
       if (!api.enabled || event.button < 0 || event.button > 2) return;
       if (event.target.closest?.('[data-video-speed-control="true"]')) return;
-      const speedButton = api.swapMouseButtons ? 2 : 0;
-      if (event.button !== 1 && event.button !== speedButton) return;
+      if (event.button !== 1 && event.button !== 0) return;
       cancelPress();
       const video = api.videoAtPoint(event);
       if (!video) return;
@@ -110,30 +107,8 @@
       }
     }, true);
 
-    window.addEventListener('pointerup', (event) => {
-      if (!api.speedPress?.activated || event.button !== api.speedPress.button) return;
-      const press = api.speedPress;
-      if (press.button === 1) suppressAuxClickUntil = Date.now() + 700;
-      if (press.button === 2) suppressRightContextMenuUntil = Date.now() + 700;
-      if (press.button === 0) {
-        clickSuppression = {
-          button: 0,
-          target: press.target,
-          expires: Date.now() + 600
-        };
-      }
-      if (press.button === 0 && /(^|\.)(x\.com|twitter\.com)$/i.test(location.hostname)) {
-        // X handles pointer release on the player and briefly pauses the video.
-        // Swallow release for long holds, then restore the original play state.
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        suppressXMouseupUntil = Date.now() + 250;
-      }
-      cancelPress();
-    }, true);
-
-    window.addEventListener('mouseup', (event) => {
-      if (Date.now() < suppressXMouseupUntil) {
+    function finishPress(event) {
+      if (event.type === 'mouseup' && Date.now() < suppressXMouseupUntil) {
         event.preventDefault();
         event.stopImmediatePropagation();
         suppressXMouseupUntil = 0;
@@ -142,8 +117,7 @@
       if (!api.speedPress || event.button !== api.speedPress.button) return;
       const press = api.speedPress;
       if (press.activated) {
-        if (press.button === 1) suppressAuxClickUntil = Date.now() + 700;
-        if (press.button === 2) suppressRightContextMenuUntil = Date.now() + 700;
+        // Suppress only the ordinary click produced after a hold changed speed.
         if (press.button === 0) {
           clickSuppression = {
             button: 0,
@@ -151,9 +125,20 @@
             expires: Date.now() + 600
           };
         }
+        if (event.type === 'pointerup' && press.button === 0 &&
+            /(^|\.)(x\.com|twitter\.com)$/i.test(location.hostname)) {
+          // X pauses on release; restore the original play state after its handler.
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          suppressXMouseupUntil = Date.now() + 250;
+        }
       }
       cancelPress();
-    }, true);
+    }
+    // Pointer events are primary; mouseup remains as a fallback for players
+    // and embedded frames that do not deliver pointerup consistently.
+    window.addEventListener('pointerup', finishPress, true);
+    window.addEventListener('mouseup', finishPress, true);
 
     window.addEventListener('blur', cancelPress);
     window.addEventListener('pointercancel', (event) => {
@@ -178,23 +163,6 @@
         event.preventDefault();
         event.stopImmediatePropagation();
         clickSuppression = null;
-      }
-    }, true);
-    window.addEventListener('auxclick', (event) => {
-      // A held middle click produces auxclick on release; suppress only that
-      // follow-up so a hold does not open a link in a new tab. Short clicks remain native.
-      if (event.button === 1 && Date.now() < suppressAuxClickUntil) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        suppressAuxClickUntil = 0;
-      }
-    }, true);
-    window.addEventListener('contextmenu', (event) => {
-      const rightSpeedHold = api.swapMouseButtons && api.speedPress?.button === 2 && api.speedPress.activated;
-      if (rightSpeedHold || Date.now() < suppressRightContextMenuUntil) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        suppressRightContextMenuUntil = 0;
       }
     }, true);
   };
